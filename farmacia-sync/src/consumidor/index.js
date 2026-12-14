@@ -5,9 +5,11 @@ require('dotenv').config();
 const { execFileSync } = require('child_process');
 const path = require('path');
 
+// #Plan-mitigación: 15 min → 60 min por defecto para reducir egreso/logs.
+// Se puede seguir sobreescribiendo con CRM_SYNC_INTERVAL_MIN en .env.
 const INTERVALO_MIN = (() => {
   const n = Number(process.env.CRM_SYNC_INTERVAL_MIN);
-  return Number.isFinite(n) && n > 0 ? n : 15;
+  return Number.isFinite(n) && n > 0 ? n : 60;
 })();
 
 function ejecutarSync() {

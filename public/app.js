@@ -324,6 +324,10 @@ function showView(name, opciones) {
   if (name === 'test') focusTestInput();
 }
 
+// #Plan-mitigación: polling del inbox 10 s → 30 s por defecto. Reduce lecturas
+// a Supabase cuando el panel está abierto en el mostrador.
+const POLL_MS = 30000;
+
 async function pollTick() {
   if (polling) return;
   polling = true;
@@ -333,13 +337,13 @@ async function pollTick() {
     /* El siguiente ciclo reintenta. */
   }
   polling = false;
-  pollTimer = setTimeout(pollTick, 10000);
+  pollTimer = setTimeout(pollTick, POLL_MS);
 }
 
 function schedulePoll() {
   loadConversaciones();
   refreshConversacionAbierta();
-  pollTimer = setTimeout(pollTick, 10000);
+  pollTimer = setTimeout(pollTick, POLL_MS);
 }
 
 navItems.forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));

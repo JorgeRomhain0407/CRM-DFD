@@ -23,6 +23,13 @@ const TIPO_MENSAJE = {
 const VENTANA_MAX = 20;
 const INTENTS_MAX = 10;
 
+// #Plan-mitigación: throttling en memoria para reducir escrituras a estado_chat
+// por turno de conversación. Un solo proceso Node en el mostrador; al reiniciar
+// se pierde el contador (aceptable: las escrituras son fire-and-forget).
+const ventanaPorTelefono = new Map(); // telefono -> { n: numero, ultimoHash: string }
+const VENTANA_CADA_N_MENSAJES = 3;
+const productoVistoPorTelefono = new Map(); // telefono -> ultimo id_producto visto
+
 async function registrarEvento(telefono, tipo, payload = {}) {
   try {
     const { error } = await getSupabase().rpc('registrar_evento_cliente', {
@@ -77,6 +84,11 @@ async function registrarIntent(telefono, intent, { confianza } = {}) {
       .maybeSingle();
     const actual = data?.contexto_bot || {};
     const ultimos = Array.isArray(actual.ultimos_intents) ? actual.ultimos_intents.slice() : [];
+    // #Plan-mitigación: si el intent es idéntico al último registrado, no reescribimos
+    // estado_chat (evita UPDATE repetidos en turnos con el mismo intent).
+    if (ultimos.length && ultimos[ultimos.length - 1] === intent) {
+      return true;
+    }
     ultimos.push(intent);
     while (ultimos.length > INTENTS_MAX) ultimos.shift();
     const contadores = actual.contadores && typeof actual.contadores === 'object'
@@ -128,8 +140,16 @@ async function registrarMensaje(telefono, rol, contenido, canal) {
   const tipo = TIPO_MENSAJE[rol];
   if (!tipo) return;
   await registrarEvento(telefono, tipo, { canal, chars: String(contenido || '').length });
+  // Throttle: solo actualizar la ventana cada N mensajes por conversación.
+  // Los mensajes de usuario ya quedan registrados en cliente_eventos; la
+  // ventana es memoria corta del bot, no necesita escribirse en cada turno.
   try {
-    await actualizarVentana(telefono, rol, contenido);
+    const contador = ventanaPorTelefono.get(telefono) || { n: 0 };
+    contador.n += 1;
+    ventanaPorTelefono.set(telefono, contador);
+    if (contador.n % VENTANA_CADA_N_MENSAJES === 0) {
+      await actualizarVentana(telefono, rol, contenido);
+    }
   } catch (err) {
     console.warn('[cliente-contexto] ventana no actualizada:', String(err.message || '').slice(0, 120));
   }
@@ -141,7 +161,11 @@ async function registrarTool(telefono, tool, ok) {
 
 async function registrarProductoVisto(telefono, idProducto) {
   if (!idProducto) return;
-  await registrarEvento(telefono, 'producto_visto', { id_producto: String(idProducto) });
+  const id = String(idProducto);
+  const previo = productoVistoPorTelefono.get(telefono);
+  if (previo === id) return; // dedupe: mismo producto visto dos veces seguidas
+  productoVistoPorTelefono.set(telefono, id);
+  await registrarEvento(telefono, 'producto_visto', { id_producto: id });
 }
 
 async function registrarCarrito(telefono, accion, ok) {
